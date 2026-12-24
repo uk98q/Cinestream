@@ -1,0 +1,65 @@
+name: Build CineStream iOS (IPA)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-ipa:
+    runs-on: macos-14
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unzip project if uploaded as ZIP
+        run: |
+          if [ ! -f "project.yml" ] && [ -f "CineStream-iOS16.zip" ]; then
+            unzip -o CineStream-iOS16.zip -d .
+          fi
+
+      - name: Locate project.yml
+        id: locate
+        run: |
+          if [ -f "project.yml" ]; then
+            echo "proj_dir=." >> "$GITHUB_OUTPUT"
+          elif [ -f "CineStream/project.yml" ]; then
+            echo "proj_dir=CineStream" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::project.yml not found"
+            exit 1
+          fi
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode Project
+        working-directory: ${{ steps.locate.outputs.proj_dir }}
+        run: xcodegen generate
+
+      - name: Build Unsigned IPA
+        working-directory: ${{ steps.locate.outputs.proj_dir }}
+        run: |
+          xcodebuild \
+            -project CineStream.xcodeproj \
+            -scheme CineStream \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            IPHONEOS_DEPLOYMENT_TARGET=16.0 \
+            ONLY_ACTIVE_ARCH=NO \
+            clean build
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/CineStream.app Payload/
+          zip -r -9 CineStream-unsigned.ipa Payload
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: CineStream-unsigned-ipa
+          path: ${{ steps.locate.outputs.proj_dir }}/CineStream-unsigned.ipa
+          retention-days: 30
